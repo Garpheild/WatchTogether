@@ -1,1 +1,0 @@
-"""WatchTogether backend application."""
