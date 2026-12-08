@@ -1,74 +1,76 @@
-# WatchTogether — Сайт для совместного просмотра видео
+# WatchTogether — совместный просмотр YouTube
 
-Проект для синхронного просмотра YouTube видео с чатом и комнатами.
+Комнаты с синхронным воспроизведением YouTube-видео, чатом и списком участников.
+Вход без регистрации: гостевое имя + токен участника, владелец комнаты — отдельная роль.
 
-## 🏗 Структура проекта
+## Стек
+
+- **frontend/** — React 19, TypeScript, Vite, Tailwind CSS 4, React Router 7, YouTube IFrame Player API, Vitest.
+- **backend/** — ещё не реализован (контракты описаны в `docs/`).
+- **docs/** — спецификации API, WebSocket-протокола, БД, тестирования.
+
+## Структура
 
 ```text
 WatchTogether/
-├── frontend/             # React + TypeScript + Tailwind
+├── frontend/
 │   ├── src/
-│   │   ├── components/   # UI компоненты (Player, Chat, etc.)
-│   │   ├── hooks/        # Кастомные хуки (useSocket, useYouTube)
-│   │   ├── pages/        # Страницы (Home, Room)
-│   │   └── services/     # API клиенты
-│   ├── Dockerfile
-│   └── package.json
-├── backend/              # Python + FastAPI
-│   ├── app/
-│   │   ├── api/          # Эндпоинты (rooms, auth)
-│   │   ├── core/         # Конфигурация
-│   │   ├── models.py     # SQLAlchemy модели
-│   │   ├── schemas.py    # Pydantic схемы
-│   │   └── main.py       # Точка входа и WebSocket логика
-│   ├── alembic/          # Миграции БД
-│   ├── Dockerfile
-│   └── requirements.txt
-├── infra/                # Конфигурации инфраструктуры (nginx, etc.)
-└── docker-compose.yml    # Запуск всего стека (Frontend, Backend, DB)
+│   │   ├── api/          # REST-клиент и типы контрактов
+│   │   ├── app/          # провайдеры, роутер, точка сборки
+│   │   ├── components/   # UI (room, chat, participants, layout, ui)
+│   │   ├── hooks/        # useRoomSession, useAutoScroll, useToast
+│   │   ├── lib/          # env, storage, room, youtube, форматирование
+│   │   ├── pages/        # HomePage, RoomPage, NotFoundPage
+│   │   ├── player/       # адаптер YouTube IFrame API
+│   │   └── realtime/     # сокет, sync-движок, протокол
+│   ├── package.json
+│   └── yarn.lock
+├── backend/              # зарезервировано под сервер
+├── docs/                 # API.md, WEBSOCKET.md, DATABASE.md, ...
+└── .github/workflows/ci.yml
 ```
 
-## 👥 Распределение ролей (3 человека)
+## Запуск frontend
 
-### 1. Frontend Developer (UI/UX & Integration)
-**Зона ответственности:** Интерфейс, маршрутизация и работа с YouTube API.
-- **Основные задачи:**
-    - Реализация UI комнат, чата и плеера на Tailwind CSS.
-    - Интеграция `YouTube IFrame Player API`.
-    - Управление локальным состоянием плеера.
-- **Ключевые функции:**
-    - `loadVideo(videoId: string): void` — загрузка видео по ID.
-    - `syncVideo(time: number, state: PlayerState): void` — установка времени и состояния (play/pause).
-    - `handleSendMessage(text: string): void` — отправка сообщения в интерфейсе.
+```bash
+cd frontend
+yarn install
+cp .env.example .env
+yarn dev
+```
 
-### 2. Backend Developer (API & Data)
-**Зона ответственности:** Серверная логика, база данных и API.
-- **Основные задачи:**
-    - Проектирование схемы БД (Комнаты, Пользователи, Сообщения).
-    - Реализация REST API для управления комнатами.
-    - Настройка SQLAlchemy и Alembic миграций.
-- **Ключевые функции/эндпоинты:**
-    - `POST /api/rooms` -> `RoomSchema` — создание комнаты.
-    - `GET /api/rooms/{id}` -> `RoomDetailSchema` — получение данных комнаты.
-    - `get_chat_history(room_id: int) -> List[Message]` — получение истории чата.
+Приложение поднимется на `http://localhost:5173`. Без бэкенда комнаты создаться не смогут:
+запросы уходят на `VITE_API_URL` (`http://localhost:8000/api/v1`), WebSocket — на `VITE_WS_URL`.
 
-### 3. Real-time & DevOps (Sync & Infra)
-**Зона ответственности:** WebSocket-синхронизация, Docker и инфраструктура.
-- **Основные задачи:**
-    - Реализация WebSocket сервера для передачи событий (Play/Pause/Seek).
-    - Алгоритм синхронизации (обработка задержек, мастер-клиент).
-    - Docker Compose конфигурация и развертывание.
-- **Ключевые функции:**
-    - `broadcast_event(room_id, payload)` — рассылка события всем участникам.
-    - `handle_ws_connect(room_id, user_id)` — управление подключениями.
-    - Настройка взаимодействия между контейнерами.
+### Переменные окружения
 
-## 🚀 Запуск проекта
+| Переменная    | Значение по умолчанию                 |
+| ------------- | ------------------------------------- |
+| `VITE_API_URL` | `http://localhost:8000/api/v1`        |
+| `VITE_WS_URL`  | выводится из `VITE_API_URL` + `/ws`   |
 
-1. Убедитесь, что у вас установлен Docker и Docker Compose.
-2. Запустите проект:
-   ```bash
-   docker-compose up --build
-   ```
-3. Frontend будет доступен по адресу `http://localhost:5173`
-4. Backend API будет доступен по адресу `http://localhost:8000`
+## Команды frontend
+
+| Команда             | Что делает                            |
+| ------------------- | ------------------------------------- |
+| `yarn dev`          | dev-сервер Vite                       |
+| `yarn build`        | `tsc -b` + production-сборка в `dist/` |
+| `yarn preview`      | предпросмотр собранной сборки         |
+| `yarn lint`         | ESLint                                |
+| `yarn typecheck`    | проверка типов                        |
+| `yarn test`         | Vitest (29 тестов)                    |
+| `yarn format`       | Prettier                              |
+
+## CI
+
+`.github/workflows/ci.yml` проверяет `frontend/` на каждый push в `main` и на каждый PR:
+install → lint → typecheck → test → build. Job `backend` включается автоматически,
+как только в `backend/` появится `pyproject.toml` (ruff, mypy, pytest).
+
+## Документация
+
+- `AGENTS.md` — правила работы, зоны ответственности, контракты.
+- `docs/API.md` — REST API.
+- `docs/WEBSOCKET.md` — события WebSocket и синхронизация плеера.
+- `docs/DATABASE.md` — схема БД.
+- `docs/DEVELOPMENT.md`, `docs/TEAM_WORKFLOW.md` — процесс и окружение.
