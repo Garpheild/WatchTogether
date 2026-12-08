@@ -3,6 +3,16 @@ node_modules/
 .yarn/cache/
 .yarn/install-state.gz
 .pnp.*
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
 
 # build
 dist/
@@ -14,6 +24,11 @@ coverage/
 .env
 .env.local
 .env.*.local
+
+# databases
+*.sqlite
+*.sqlite3
+*.db
 
 # editors / os
 .vscode/*
