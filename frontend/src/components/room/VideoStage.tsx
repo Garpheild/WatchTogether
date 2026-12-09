@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+
 import type { PlaybackState } from '@/api/types';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -14,6 +16,8 @@ export interface VideoStageProps {
   roomClosed: boolean;
   needsGesture: boolean;
   playerError: string | null;
+  retryToken: number;
+  onRetryPlayer: () => void;
   onChangeVideo: (videoUrl: string) => boolean;
   onPlayerReady: (adapter: PlayerAdapter | null) => void;
   onEmbedError: (message: string) => void;
@@ -26,6 +30,8 @@ export function VideoStage({
   roomClosed,
   needsGesture,
   playerError,
+  retryToken,
+  onRetryPlayer,
   onChangeVideo,
   onPlayerReady,
   onEmbedError,
@@ -33,12 +39,33 @@ export function VideoStage({
 }: VideoStageProps) {
   const videoId = playback?.video_id ?? null;
   const hasVideo = videoId !== null;
+  const [fallback, setFallback] = useState(false);
+
+  useEffect(() => {
+    setFallback(false);
+  }, [videoId]);
 
   return (
     <section className="flex flex-col gap-3">
       <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl shadow-black/40">
         {hasVideo ? (
-          <YouTubePlayer onReady={onPlayerReady} onEmbedError={onEmbedError} />
+          fallback ? (
+            <iframe
+              key={videoId}
+              title="YouTube"
+              className="h-full w-full"
+              src={`https://www.youtube.com/embed/${videoId}?rel=0`}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowFullScreen
+            />
+          ) : (
+            <YouTubePlayer
+              videoId={videoId ?? ''}
+              onReady={onPlayerReady}
+              onEmbedError={onEmbedError}
+              retryToken={retryToken}
+            />
+          )
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-4 bg-[radial-gradient(circle_at_50%_45%,rgba(99,102,241,0.18),transparent_55%)] px-6 text-center">
             <span className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-indigo-200">
@@ -62,10 +89,26 @@ export function VideoStage({
           </div>
         )}
 
-        {hasVideo && playerError ? (
+        {hasVideo && playerError && !fallback ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950/85 px-8 text-center">
             <Icon name="alert" size={30} className="text-amber-300" />
             <p className="max-w-md text-sm text-slate-200">{playerError}</p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button
+                variant="secondary"
+                onClick={onRetryPlayer}
+                leftIcon={<Icon name="refresh" size={16} />}
+              >
+                Повторить
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => setFallback(true)}
+                leftIcon={<Icon name="video" size={16} />}
+              >
+                Простой плеер
+              </Button>
+            </div>
             {isOwner && !roomClosed ? (
               <OwnerControls onChangeVideo={onChangeVideo} label="Выбрать другое видео" />
             ) : null}

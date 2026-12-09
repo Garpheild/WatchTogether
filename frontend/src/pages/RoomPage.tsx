@@ -124,6 +124,7 @@ function RoomViewContent({ roomCode, session, detail, token }: RoomViewContentPr
   const { notify } = useToast();
   const [player, setPlayer] = useState<PlayerAdapter | null>(null);
   const [playerError, setPlayerError] = useState<string | null>(null);
+  const [playerRetry, setPlayerRetry] = useState(0);
   const [tab, setTab] = useState<'chat' | 'participants'>('chat');
 
   const loadHistory = useCallback(
@@ -226,6 +227,11 @@ function RoomViewContent({ roomCode, session, detail, token }: RoomViewContentPr
               roomClosed={closed}
               needsGesture={realtime.needsGesture}
               playerError={playerError}
+              retryToken={playerRetry}
+              onRetryPlayer={() => {
+                setPlayerError(null);
+                setPlayerRetry((value) => value + 1);
+              }}
               onChangeVideo={realtime.changeVideo}
               onPlayerReady={setPlayer}
               onEmbedError={setPlayerError}

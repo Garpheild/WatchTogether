@@ -32,7 +32,7 @@ export function loadYouTubeApi(): Promise<void> {
       resolve();
     };
 
-    const fail = () => {
+    const fail = (reason: string) => {
       if (settled) {
         return;
       }
@@ -40,7 +40,8 @@ export function loadYouTubeApi(): Promise<void> {
       cleanup();
       apiPromise = null;
       document.getElementById(API_SCRIPT_ID)?.remove();
-      reject(new Error('Не удалось загрузить YouTube IFrame API'));
+      console.warn(`[yt] iframe_api failed: ${reason}`);
+      reject(new Error(`iframe_api ${reason}`));
     };
 
     const previousCallback = window.onYouTubeIframeAPIReady;
@@ -54,14 +55,14 @@ export function loadYouTubeApi(): Promise<void> {
         finish();
       }
     }, 200);
-    timeoutTimer = window.setTimeout(fail, 20000);
+    timeoutTimer = window.setTimeout(() => fail('timeout after 20s'), 20000);
 
     if (!document.getElementById(API_SCRIPT_ID)) {
       const script = document.createElement('script');
       script.id = API_SCRIPT_ID;
       script.src = API_SCRIPT_SRC;
       script.async = true;
-      script.onerror = fail;
+      script.onerror = () => fail('script error');
       document.head.appendChild(script);
     }
   });
@@ -241,7 +242,7 @@ export function createYouTubePlayer(
           const player = new window.YT!.Player(mount, {
             width: '100%',
             height: '100%',
-            videoId: options.videoId,
+            ...(options.videoId ? { videoId: options.videoId } : {}),
             playerVars: {
               autoplay: 0,
               controls: 1,
