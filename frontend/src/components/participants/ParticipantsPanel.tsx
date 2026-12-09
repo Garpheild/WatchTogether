@@ -31,7 +31,7 @@ export function ParticipantsPanel({
   const online = sorted.filter((participant) => participant.is_online).length;
 
   return (
-    <section className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-900/50 shadow-xl shadow-black/20">
+    <section className="flex h-full w-full min-h-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-900/50 shadow-xl shadow-black/20">
       <div className="flex items-center justify-between border-b border-white/5 px-4 py-3">
         <h2 className="inline-flex items-center gap-2 text-sm font-semibold text-white">
           <Icon name="users" size={16} />

@@ -31,7 +31,7 @@ export function ChatPanel({
   const handleScroll = useAutoScroll(scrollRef, messages.length);
 
   return (
-    <section className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-900/50 shadow-xl shadow-black/20">
+    <section className="flex h-full w-full min-h-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-900/50 shadow-xl shadow-black/20">
       <div className="flex items-center justify-between border-b border-white/5 px-4 py-3">
         <h2 className="text-sm font-semibold text-white">Чат</h2>
         <span className="text-xs text-slate-400">{messages.length} сообщ.</span>
