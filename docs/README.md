@@ -1,6 +1,6 @@
-# Watch Party — документация проекта
+# WatchTogether — документация проекта
 
-Watch Party — веб-приложение для совместного просмотра видео с YouTube. Пользователь создаёт
+WatchTogether — веб-приложение для совместного просмотра видео с YouTube. Пользователь создаёт
 комнату, отправляет ссылку друзьям, и все участники смотрят одно видео синхронно: play, pause и
 seek применяются ко всем, рядом работают общий чат и список подключённых участников.
 
@@ -23,9 +23,9 @@ seek применяются ко всем, рядом работают общи�
 
 | Слой | Технологии |
 | --- | --- |
-| Frontend | React, TypeScript, Vite, Tailwind CSS, YouTube IFrame Player API, WebSocket API |
-| Backend | Python 3.12, FastAPI, SQLAlchemy 2 (async), Alembic, PostgreSQL 16, WebSocket |
-| Инструменты | Git/GitHub, Docker, Docker Compose, pytest, ESLint, TypeScript Compiler, Ruff |
+| Frontend | React 19, TypeScript, Vite 7, Tailwind CSS 4, React Router 7, YouTube IFrame Player API, WebSocket API |
+| Backend | Node.js 22, TypeScript, Express 5, PostgreSQL 16 (`pg`), `ws`, Zod |
+| Инструменты | Git/GitHub, Docker Compose, Yarn 4, Vitest, ESLint, TypeScript Compiler, Prettier |
 
 ## Документация
 
@@ -54,10 +54,11 @@ seek применяются ко всем, рядом работают общи�
 
 ## Статус
 
-Документация v1.0 от 2026-11-24. Архитектура и контракты зафиксированы, реализация приложения
-ещё не начата. Документы в `docs/` — источник истины для API, WebSocket, схемы БД и процессов
-команды. Код, расходящийся с документацией, считается ошибкой; изменение контракта начинается с
-правки документа и записи в [CHANGELOG_DEV.md](./CHANGELOG_DEV.md).
+Реализация MVP завершена: frontend и backend работают, 66 автотестов проходят (37 backend + 29
+frontend), приложение проверено вручную. Документация приведена в соответствие с фактическим
+стеком и структурой кода (2026-12-09). Документы в `docs/` — источник истины для API, WebSocket,
+схемы БД и процессов команды. Код, расходящийся с документацией, считается ошибкой; изменение
+контракта начинается с правки документа и записи в [CHANGELOG_DEV.md](./CHANGELOG_DEV.md).
 
 ## Границы документации
 

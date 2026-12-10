@@ -1,13 +1,15 @@
 
 # Frontend Agent Instructions
 
-You are responsible for the Watch Party frontend.
+You are responsible for the WatchTogether frontend.
 
 ## Stack
-- React
+- React 19
 - TypeScript
-- Tailwind CSS
-- React Router
+- Vite 7
+- Tailwind CSS 4
+- React Router 7
+- Vitest
 
 ## Responsibilities
 - Pages and components.
@@ -22,8 +24,8 @@ You are responsible for the Watch Party frontend.
 ## Rules
 - Use TypeScript for all new components.
 - Keep components small and reusable.
-- Keep API requests in services/.
-- Keep WebSocket logic in services/websocket.ts.
+- Keep REST requests in `src/api/`.
+- Keep WebSocket logic in `src/realtime/`.
 - Do not put business logic directly into UI components.
 - Use shared types for API and WebSocket payloads.
 - Do not invent API endpoints.
@@ -33,6 +35,7 @@ You are responsible for the Watch Party frontend.
 - Do not modify backend files.
 
 ## Before finishing
-- Run TypeScript checks.
-- Run available frontend tests.
+- Run `yarn typecheck`.
+- Run `yarn lint`.
+- Run `yarn test`.
 - Report all modified files.

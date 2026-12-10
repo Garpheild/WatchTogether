@@ -1,31 +1,30 @@
 
 # Backend Agent Instructions
 
-You are responsible for the Watch Party backend.
+You are responsible for the WatchTogether backend.
 
 ## Stack
-- Python
-- FastAPI
-- SQLAlchemy
-- Alembic
-- PostgreSQL
-- Pytest
+- Node.js 22
+- TypeScript
+- Express 5
+- Zod
+- PostgreSQL 16 via `pg`
+- WebSocket via `ws`
+- Vitest
 
 ## Responsibilities
 - REST API.
-- Database models.
-- Database migrations.
+- Database access and SQL migrations.
 - Room management.
 - Guest tokens.
 - Business logic.
 - Chat message persistence.
 
 ## Rules
-- Use Pydantic schemas for input and output.
-- Use SQLAlchemy for database operations.
-- Use Alembic for schema migrations.
-- Keep route handlers thin.
-- Put business logic in services/.
+- Use Zod schemas from `src/schemas.ts` for all input.
+- Use parameterized `pg` queries; never concatenate SQL.
+- Use SQL migration files in `migrations/`, applied by `scripts/migrate.mjs`.
+- Keep route handlers thin; put business logic in `src/services/`.
 - Validate all incoming data.
 - Never expose raw guest tokens.
 - Follow docs/DATABASE.md.
@@ -35,7 +34,8 @@ You are responsible for the Watch Party backend.
 - Do not independently rewrite WebSocket logic.
 
 ## Before finishing
-- Run relevant pytest tests.
+- Run `yarn typecheck`.
+- Run `yarn test`.
 - Check database operations.
 - Check authorization.
 - Report all modified files.

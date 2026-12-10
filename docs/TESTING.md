@@ -8,10 +8,10 @@ realtime- и playback-тесты обязательны, а не «если ос
 
 | Уровень | Что проверяет | Инструменты | Где |
 | --- | --- | --- | --- |
-| Unit | Формулы, валидация, токены, лимиты, чистые функции | pytest | `backend/tests/unit` |
-| Integration | REST + БД + транзакции + миграции | pytest, httpx, PostgreSQL | `backend/tests/integration` |
-| Realtime | WS handshake, события, broadcast, presence, reconnect | pytest, `TestClient` | `backend/tests/realtime` |
-| Frontend unit/component | Компоненты, sync engine, парсинг ссылок | Vitest, React Testing Library | `frontend/src/**/*.test.*` |
+| Unit | Формулы, валидация, токены, лимиты, чистые функции | Vitest | `backend/tests/{playback,rateLimit,schema,tokens,youtube}.test.ts` |
+| Integration | REST + БД + транзакции + миграции | Vitest, `fetch`, PostgreSQL | `backend/tests/integration.test.ts` |
+| Realtime | WS handshake, события, broadcast, presence, reconnect | ручной чек-лист (автотестов WS пока нет) | раздел 5 |
+| Frontend unit | Sync engine, сокет, парсинг ссылок | Vitest | `frontend/src/**/*.test.ts(x)` |
 | Manual QA | Реальный YouTube, два браузера, сеть | чек-лист | раздел 7 |
 
 **Не входит в MVP:** нагрузочное тестирование, тесты на все браузеры, автотесты против реального
@@ -19,52 +19,50 @@ YouTube, E2E Playwright (можно добавить позже без изме�
 
 ## 2. Backend: окружение тестов
 
-- `TEST_DATABASE_URL` указывает на отдельную БД `watchtogether_test`.
-- Сессионная фикстура один раз применяет `alembic upgrade head` — миграции тестируются вместе с
-  кодом.
-- Между тестами таблицы очищаются (`TRUNCATE ... RESTART IDENTITY CASCADE`) или каждая транзакция
-  откатывается.
-- Тесты не используют production-БД и не ходят в сеть.
-- Время подменяется через `Clock`/`FakeClock` из `app/core/clock.py`; `sleep` в тестах запрещён.
-- Фабрики: `create_room(...)`, `join_room(...)`, `connect_ws(...)` возвращают готовые объекты и
-  токены.
+- Обычный прогон (`yarn test`) не требует БД и Docker: работают unit-тесты.
+- Интеграционный тест `tests/integration.test.ts` включается только при заданном
+  `TEST_DATABASE_URL`; без него `describe.skipIf` пропускает его (в отчёте — 1 skipped).
+- Для интеграционного теста нужна отдельная БД `watchtogether_test` с применёнными миграциями.
+- Тесты не используют production-БД и не ходят в сеть (YouTube не вызывается).
+- Playback-математика принимает `now: Date` аргументом, поэтому тесты детерминированы без `sleep`.
 
-Пример фикстур:
+Пример интеграционного теста (`vitest.config.ts` + `describe.skipIf`):
 
-```python
-# tests/conftest.py
-@pytest.fixture
-async def room(client):
-    response = await client.post("/api/v1/rooms", json={
-        "display_name": "Аня",
-        "video_url": "https://youtu.be/dQw4w9WgXcQ",
-    })
-    assert response.status_code == 201
-    return response.json()
+```ts
+const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 
-@pytest.fixture
-async def member(client, room):
-    response = await client.post(
-        f"/api/v1/rooms/{room['room']['room_code']}/join",
-        json={"display_name": "Борис"},
-    )
-    assert response.status_code == 201
-    return response.json()
+describe.skipIf(!testDatabaseUrl)('REST integration', () => {
+  beforeAll(async () => {
+    process.env.DATABASE_URL = testDatabaseUrl;
+    const { createApp } = await import('../src/http/app.js');
+    server = createServer(createApp());
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+  });
+
+  it('creates a room, joins a member and closes the room', async () => {
+    const created = await fetch(`${baseUrl}/rooms`, { method: 'POST', /* ... */ });
+    expect(created.status).toBe(201);
+  });
+});
 ```
 
-## 3. Unit-тесты
+## 3. Unit-тесты backend
 
 | Файл | Что проверяется |
 | --- | --- |
-| `test_security.py` | Формат токена `wt_`, длина, sha256-хеш, уникальность; JWT ticket: подпись, `exp`, `room`, `jti`, повторное использование |
-| `test_youtube_url.py` | Все поддерживаемые формы ссылок; отказ для чужих хостов, `javascript:`, IP, неверной длины id; канонический URL |
-| `test_playback_math.py` | `current_position`: playing/paused, отрицательный elapsed, `updated_at` в будущем; no-op tolerance 0.25; tolerance play/pause 3 c; clamp позиции |
-| `test_rate_limit.py` | Token bucket: burst, восстановление, изоляция по ключу, `Retry-After` |
-| `test_room_codes.py` | Алфавит без похожих символов, длина 10, retry при коллизии |
+| `tests/tokens.test.ts` | Формат токена `wt_`, SHA-256-хеш, HMAC WS-ticket: подпись, `exp`, `room_code`, `jti`, повторное использование |
+| `tests/youtube.test.ts` | Все поддерживаемые формы ссылок; отказ для чужих хостов, `javascript:`, IP, неверной длины id; канонический URL |
+| `tests/playback.test.ts` | `currentPosition`: playing/paused, отрицательный elapsed, `updated_at` в будущем; no-op tolerance 0.25; tolerance play/pause 3 c; `revision` |
+| `tests/rateLimit.test.ts` | Fixed window, token bucket, interval limiter: burst, восстановление, изоляция по ключу |
+| `tests/schema.test.ts` | Zod-схемы REST и WS: допустимые значения, отказ на лишние поля и границы |
 
 Требования: unit-тесты не открывают БД и не требуют Docker.
 
-## 4. Интеграционные тесты REST
+## 4. Интеграционные сценарии REST
+
+Автоматизирован базовый сценарий в `tests/integration.test.ts`: создание комнаты, вход участника,
+закрытие комнаты. Таблица ниже — полный чек-лист; остальные строки проверяются вручную или
+добавляются в интеграционный тест по мере развития.
 
 | Сценарий | Ожидание |
 | --- | --- |
@@ -90,10 +88,13 @@ async def member(client, room):
 
 Проверяется также, что `GET` никогда не возвращает `access_token`.
 
-## 5. Тестирование WebSocket и синхронизации
+## 5. Сценарии WebSocket и синхронизации
 
-`TestClient` из Starlette позволяет открыть несколько сокетов и проверить порядок событий.
-Хелпер `connect_ws(client, room_code, access_token)` получает ticket через REST и подключается.
+Автотестов WebSocket в MVP нет: сценарии ниже проверяются вручную по чек-листу раздела 7.
+Логика playback покрыта unit-тестами (`tests/playback.test.ts`), клиентская синхронизация —
+`frontend/src/realtime/__tests__/syncEngine.test.ts`. Автоматизация WS — следующий шаг без
+изменения архитектуры (сервер поднимается через `createServer(createApp())` на случайном порту,
+клиент `ws` получает ticket через REST).
 
 ### Обязательные сценарии
 
@@ -123,63 +124,25 @@ async def member(client, room):
 | Неизвестный `type` | `error unsupported_event`, соединение живо |
 | Размер > 4 КБ | Закрытие `1009` |
 
-Пример теста воспроизведения:
+Playback-математика (`currentPosition`, `applyPlaybackCommand` в `backend/src/lib/playback.ts`)
+принимает `now: Date` аргументом, поэтому проверяется детерминированно, без `sleep` и реального
+времени — см. `backend/tests/playback.test.ts`.
 
-```python
-def test_play_is_broadcast_to_all(clients_two_members):
-    ws_a, ws_b, code = clients_two_members
-    ws_a.receive_json()  # snapshot
-    ws_b.receive_json()
-
-    ws_a.send_json({
-        "type": "playback.command",
-        "request_id": "a1b2c3d4-0000-4000-8000-123456789abc",
-        "payload": {"action": "play", "position_seconds": 12.0},
-    })
-
-    event_a = ws_a.receive_json()
-    event_b = ws_b.receive_json()
-
-    assert event_a["type"] == "playback.state"
-    assert event_b["type"] == "playback.state"
-    assert event_a["payload"]["playback"]["is_playing"] is True
-    assert event_a["payload"]["playback"]["revision"] == 1
-    assert event_b["payload"]["playback"]["revision"] == 1
-```
-
-### Детерминированная проверка позиции
-
-```python
-def test_position_accounts_for_elapsed_time(playback_service, fake_clock):
-    fake_clock.set("2026-11-24T18:00:00Z")
-    state = playback_service.start(room_id, participant_id, position=10.0, playing=True)
-
-    fake_clock.advance(seconds=5)
-    assert playback_service.current_position(state) == 15.0
-```
-
-Для проверки `updated_at`/`server_time` в контракте используется фиксированный `Clock`, а не
-реальное время.
-
-### Проверка отсутствия периодического broadcast
-
-В тесте с двумя клиентами после команды не должно быть событий, пока не истечёт время и не будет
-новой команды или `sync.request`. Это защита от случайного «heartbeat каждую секунду».
+Отдельно в ручном тесте проверяется отсутствие периодического broadcast: после команды события
+не приходят, пока нет новой команды, `sync.request` или reconnect.
 
 ## 6. Frontend-тесты
 
-| Что | Инструмент | Проверки |
-| --- | --- | --- |
-| `syncEngine` | Vitest + fake player | Применение snapshot, игнор старой `revision`, seek при drift > 1, sync.request при drift > 3 с cooldown, отсутствие команд при `isApplyingRemote` |
-| `socket` | Vitest + fake WebSocket | Backoff, запрос нового ticket на каждую попытку, обработка `4409` без реконнекта, дедуп сообщений |
-| `youtube.ts` | Vitest | Те же ссылки, что в backend (таблица кейсов), канонизация |
-| Компоненты чата | RTL | Отправка, оптимистичное сообщение, замена по `client_message_id`, автоскролл |
-| Участники | RTL | Бейдж владельца, online/offline, пустой список |
-| Join/Home | RTL | Ошибки `name_taken`, `room_full`, `room_closed`, редирект в комнату |
-| Player adapter | Vitest | Маппинг статусов IFrame API, подавление событий при программных вызовах |
+| Файл | Проверки |
+| --- | --- |
+| `src/lib/room.test.ts` | Нормализация кода комнаты и invite-ссылок, отказ невалидных значений |
+| `src/lib/youtube.test.ts` | Извлечение и валидация `video_id`, канонический URL |
+| `src/realtime/__tests__/syncEngine.test.ts` | Загрузка видео, seek при дальнем расхождении, игнор старой `revision`, ожидание готовности плеера |
+| `src/realtime/__tests__/socket.test.ts` | Подключение с ticket, реконнект после аварийного закрытия, фатальный `4401`, фильтрация сообщений |
 
 Sync engine тестируется без реального DOM и YouTube: fake player реализует `PlayerAdapter` и
-управляет `currentTime` вручную. Это позволяет воспроизвести буферизацию и дрейф.
+управляет `currentTime` вручную. React Testing Library установлена, но компонентные тесты в MVP
+не написаны — UI проверяется вручную (раздел 7).
 
 ## 7. Ручные сценарии проверки
 
@@ -213,20 +176,20 @@ Sync engine тестируется без реального DOM и YouTube: fak
 ## 8. CI
 
 ```text
-frontend job: yarn install → yarn lint → yarn typecheck → yarn test → yarn build
-backend job:  pip install -e ".[dev]" → ruff check → ruff format --check → mypy app
-              → alembic upgrade head (PostgreSQL service) → pytest
+frontend job (ci.yml): yarn install --immutable → yarn lint → yarn typecheck → yarn test → yarn build
+backend (локально):    yarn typecheck → yarn test [→ с TEST_DATABASE_URL интеграционный тест]
 ```
 
 Требования:
 
-- оба job'а обязательны для merge;
-- backend job поднимает `postgres:16` service и создаёт `watchtogether_test`;
-- тесты realtime входят в общий `pytest` (без отдельного job'а на MVP);
-- падение любого шага блокирует PR.
+- frontend-job обязателен для merge (реализован в `.github/workflows/ci.yml`);
+- backend-job пока не настроен: backend-проверки запускаются локально перед PR;
+- интеграционный тест включается через `TEST_DATABASE_URL` и требует БД `watchtogether_test`
+  с применёнными миграциями;
+- падение любого шага блокирует merge.
 
-Текущий `.github/workflows/ci.yml` переписывается под эту схему в первом инфраструктурном PR
-(см. [TEAM_WORKFLOW.md](./TEAM_WORKFLOW.md#10-известные-задачи-процесса)).
+Текущее состояние CI и задача добавления backend-job — в
+[TEAM_WORKFLOW.md](./TEAM_WORKFLOW.md#10-известные-задачи-процесса).
 
 ## 9. Критерии готовности MVP
 
@@ -241,7 +204,7 @@ MVP считается готовым, когда одновременно вы�
 - [ ] только owner меняет видео и закрывает комнату; member получает `403`/`forbidden`;
 - [ ] закрытая комната недоступна для входа и WS;
 - [ ] rate limit и валидация работают, ошибки имеют единый формат;
-- [ ] `yarn lint`, `yarn typecheck`, `yarn test`, `yarn build`, `ruff`, `mypy`, `pytest` зелёные;
+- [ ] `yarn lint`, `yarn typecheck`, `yarn test`, `yarn build` (frontend) и `yarn typecheck`, `yarn test` (backend) зелёные;
 - [ ] CI зелёный, docs соответствуют реализации, CHANGELOG_DEV обновлён;
 - [ ] ручные сценарии 1–18 пройдены в Chromium и Firefox;
 - [ ] нет известных blocking-багов.

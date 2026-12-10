@@ -32,9 +32,10 @@
 
 ### Генерация
 
-```text
-raw_token = "wt_" + secrets.token_urlsafe(32)   # 256 бит энтропии
-token_hash = sha256(raw_token.encode()).hexdigest()  # 64 hex-символа
+```ts
+// backend/src/lib/tokens.ts
+const rawToken = `wt_${randomBytes(32).toString('base64url')}`; // 256 бит энтропии
+const tokenHash = createHash('sha256').update(rawToken, 'utf8').digest('hex'); // 64 hex-символа
 ```
 
 - `raw_token` возвращается клиенту ровно один раз: в `201` ответах `create` и `join`;
@@ -47,7 +48,8 @@ token_hash = sha256(raw_token.encode()).hexdigest()  # 64 hex-символа
 
 ### Хранение на клиенте
 
-- `localStorage`, ключ `wt.access_token.{room_code}` — чтобы пережить перезагрузку страницы;
+- `localStorage`, ключи `watchparty:token:{room_code}` и `watchparty:name:{room_code}` — чтобы
+  пережить перезагрузку страницы (см. `frontend/src/lib/storage.ts`);
 - `sessionStorage` не используется: потеря токена при новой вкладке ухудшает UX, а защита от XSS
   всё равно строится на CSP и отсутствии сторонних скриптов;
 - при выходе из комнаты или закрытии комнаты токен удаляется;
@@ -66,17 +68,17 @@ token_hash = sha256(raw_token.encode()).hexdigest()  # 64 hex-символа
 Authorization: Bearer wt_...
 ```
 
-Алгоритм `get_current_principal`:
+Алгоритм `authenticate` (`backend/src/services/roomService.ts`):
 
 1. извлечь токен из заголовка; нет заголовка → `401 invalid_token`;
 2. `sha256(token)` → найти `participants` по `token_hash`;
 3. не найден → `401 invalid_token`;
 4. `left_at IS NOT NULL` → `403 forbidden`;
 5. `participant.room.code != room_code` из пути → `403 forbidden`;
-6. вернуть `Principal {participant, room}`.
+6. вернуть `Actor` (`participantId`, `roomId`, `roomCode`, `role`, `roomStatus`).
 
 Эндпоинты без авторизации: `POST /rooms`, `POST /rooms/{room_code}/join`, `GET /health`.
-Для `owner`-действий дополнительно проверяется `principal.participant.role == "owner"`.
+Для `owner`-действий дополнительно проверяется `actor.role === 'owner'`.
 
 ## 4. Авторизация WebSocket
 
@@ -88,7 +90,7 @@ Authorization: Bearer wt_...
 Ticket:
 
 - JWT HS256, ключ `APP_SECRET_KEY` (≥ 32 байта, только из окружения);
-- claims: `sub` (participant_id), `room`, `jti`, `iat`, `exp`;
+- claims: `sub` (participant_id), `room`, `role`, `jti`, `iat`, `exp`;
 - TTL 60 секунд;
 - одноразовый: `jti` помещается в in-memory TTL-набор при успешном handshake; повторное
   использование → `403`;
@@ -110,7 +112,7 @@ Ticket:
 
 | Вектор | Защита |
 | --- | --- |
-| Передать `role = "owner"` в `join` | Поле отсутствует в схеме, `extra="forbid"` → `422` |
+| Передать `role = "owner"` в `join` | Поле отсутствует в схеме, Zod `.strict()` → `422` |
 | Два владельца в комнате | `uq_participants_room_owner` |
 | Сменить видео/закрыть комнату member'ом | Проверка роли в сервисе; UI-ограничение вторично |
 | Выдать себя за владельца по имени | Имена уникальны в активной комнате (регистронезависимо), UI показывает бейдж роли |
@@ -125,7 +127,7 @@ Ticket:
 | `display_name` | trim; 1..32 символа; запрещены control-символы; регистронезависимая уникальность в комнате |
 | `title` | trim; ≤ 80 символов; `null` допустим |
 | `text` сообщения | trim; 1..500 символов; control-символы запрещены, кроме `\n` |
-| `room_code` | `^[a-z0-9]{8,12}$`; генерируется сервером из алфавита без похожих символов |
+| `room_code` | генерируется 8 символов из алфавита `a–z0–9`; БД и WS допускают `^[a-z0-9]{8,12}$` |
 | `video_url` | только поддерживаемые YouTube-хосты и пути; итоговый `video_id` — `^[A-Za-z0-9_-]{11}$` |
 | `position_seconds` | число, finite, `0..86400` |
 | `action` | enum `play/pause/seek` |
@@ -136,7 +138,7 @@ Ticket:
 
 Дополнительно:
 
-- SQL только через SQLAlchemy с параметризацией; конкатенация строк в запросы запрещена;
+- SQL только через параметризованные запросы `pg` (`$1`, `$2`); конкатенация строк в запросы запрещена;
 - ответы с пользовательским текстом рендерятся React'ом с экранированием; `dangerouslySetInnerHTML`
   запрещён;
 - ссылки из чата не превращаются в кликабельные автоматически в MVP;
@@ -148,24 +150,25 @@ Ticket:
 | --- | --- | --- |
 | Создание комнаты | 5/час | IP |
 | `join` | 10/мин | IP |
-| `GET /rooms/{room_code}` | 120/мин | участник |
-| `GET .../messages` | 60/мин | участник |
 | `POST .../ws-ticket` | 10/мин участник, 30/мин IP | участник + IP |
-| REST в целом | 120/мин | IP |
 | `chat.send` | 1/с, burst 5 | участник |
 | `playback.command` | 5/с, burst 10 | участник |
 | `sync.request` | 1/5 с | участник |
 | `video.change` | 1/2 с | участник |
 | WS-соединения | 3 на участника, 30 на комнату | участник / комната |
 
-- Реализация — in-memory token bucket. При нескольких процессах лимиты станут per-process; в MVP
-  процесс один.
+- Реализация — in-memory: `FixedWindowRateLimiter` для REST (создание, `join`, ticket) и
+  `TokenBucket`/`IntervalLimiter` для WS-событий. При нескольких процессах лимиты станут
+  per-process; в MVP процесс один.
+- `GET /rooms/{room_code}` и `GET .../messages` отдельным лимитером не ограничены: они требуют
+  валидный токен участника, а перебор кодов сдерживается лимитом `join` и стойкостью самого кода.
 - При `429` REST возвращает `Retry-After`; WebSocket — `error rate_limited`, при систематическом
   спаме — закрытие `4429`.
 - IP берётся из входящего соединения. `X-Forwarded-For` учитывается только при
   `TRUST_PROXY_HEADERS=true` и доверенном reverse proxy; иначе заголовок подделывается и обходит
   лимиты.
-- Код комнаты: 10 символов из алфавита 32 → ≈ 2^50 комбинаций. Перебор дополнительно ограничен
+- Код комнаты: 8 символов из алфавита 36 (`a–z0–9`) → 36^8 ≈ 2.8·10^12 (≈ 2^41) комбинаций.
+  Перебор дополнительно ограничен
   лимитом `join` и `GET`.
 - Комната на 10 участников не даёт разрастись одному злоумышленнику; владелец может закрыть
   комнату.
@@ -219,7 +222,7 @@ object-src 'none';
 
 | Угроза | Оценка | Мера |
 | --- | --- | --- |
-| Подбор кода комнаты | низкая | 2^50 вариантов + rate limit join |
+| Подбор кода комнаты | низкая | 36^8 ≈ 2^41 вариантов + rate limit join |
 | Кража ссылки | принято | Ссылка и есть приглашение; владелец может закрыть комнату |
 | Кража токена через XSS | средняя | CSP, запрет сторонних скриптов, React-экранирование, нет `dangerouslySetInnerHTML` |
 | CSWSH | средняя | Одноразовый ticket + проверка `Origin` |
@@ -227,7 +230,7 @@ object-src 'none';
 | Спам чатом/командами | средняя | Token bucket, лимиты на комнату |
 | Огромные сообщения | низкая | 4 КБ WS, 16 КБ HTTP, 500 символов чат |
 | Вредоносная ссылка | низкая | Whitelist YouTube-хостов, только `video_id` |
-| SQL-инъекция | низкая | ORM/параметризация |
+| SQL-инъекция | низкая | Параметризованные запросы `pg` |
 | Утечка через логи | средняя | Редакция токенов и ticket, отсутствие тел запросов |
 | DDoS | вне MVP | Инфраструктурный уровень (прокси/хостинг) |
 

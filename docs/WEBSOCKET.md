@@ -66,7 +66,7 @@ stateDiagram-v2
 
 Порядок действий сервера после `accept`:
 
-1. зарегистрировать сокет в `ConnectionManager`;
+1. зарегистрировать сокет в `RealtimeHub`;
 2. отправить новому соединению `room.snapshot`;
 3. если участник был offline — обновить `connected_at` и разослать `participant.joined`
    остальным соединениям комнаты;
@@ -478,14 +478,14 @@ stateDiagram-v2
 
 ## 6. Обработка команд на сервере
 
-1. Проверить `type` и схему payload (Pydantic); UUID `request_id`/`client_message_id` валиден.
+1. Проверить `type` и схему payload (Zod, `backend/src/schemas.ts`); UUID `request_id`/`client_message_id` валиден.
 2. Проверить rate limit по `(participant_id, event_type)`.
 3. Открыть сессию БД на одно событие (без долгих транзакций).
-4. Для playback/video — взять `asyncio.Lock` комнаты, затем `SELECT ... FOR UPDATE`
-   `playback_states`. Это сериализует команды и гарантирует порядок `revision`.
+4. Для playback/video — взять mutex комнаты в памяти (`RealtimeHub`), затем `SELECT ... FOR UPDATE`
+   `playback_states` внутри транзакции `pg`. Это сериализует команды и гарантирует порядок `revision`.
 5. Выполнить бизнес-операцию сервиса.
 6. `COMMIT`.
-7. Разослать событие через `ConnectionManager` уже после commit.
+7. Разослать событие через `RealtimeHub` уже после commit.
 8. Обновить `rooms.last_activity_at`, но не чаще раза в 60 секунд на комнату.
 
 Если commit не удался — broadcast не выполняется, клиент получает `error`. Отправка каждому
@@ -567,14 +567,14 @@ Autoplay: браузер может запретить `play()` без жест�
 
 ## 8. Presence и отключение участников
 
-- `ConnectionManager` хранит `room_code → participant_id → set[WebSocket]`.
+- `RealtimeHub` хранит `room_code → participant_id → set[WebSocket]`.
 - `is_online = true`, пока есть хотя бы одно соединение участника.
 - Переход offline → online: `connected_at = now()`, broadcast `participant.joined`.
 - Закрытие последнего соединения: запускается grace-таймер 15 секунд.
   - reconnect в течение grace → таймер отменяется, `participant.left` не отправляется;
   - таймер истёк → `disconnected_at = now()`, broadcast `participant.left`.
 - Явный `leave` или выход из комнаты: немедленный offline без grace, broadcast `participant.left`.
-  Событие инициирует REST-обработчик через порт `RoomEventPublisher` (см.
+  Событие инициирует REST-обработчик, вызывая `hub.leaveParticipant(...)` (см.
   [ARCHITECTURE.md](./ARCHITECTURE.md#4-компоненты-backend)).
 - Закрытие комнаты: `room.closed`, затем закрытие сокетов; отдельные `participant.left` не нужны.
 - Сервер каждые 25 секунд отправляет protocol-level ping; нет pong за 10 секунд → сокет
@@ -682,19 +682,32 @@ export interface UseRoomRealtimeOptions {
   wsBaseUrl: string;
   getTicket: () => Promise<{ ticket: string }>; // вызов REST, предоставляет №1
   player: PlayerAdapter | null;
+  selfDisplayName: string;
+  enabled?: boolean;
+  loadHistory?: (beforeMessageId: number, limit: number) => Promise<MessagesPage>;
+  onRoomClosed?: (closedAt: string) => void;
 }
 
 export interface RoomRealtime {
-  status: 'connecting' | 'open' | 'reconnecting' | 'closed' | 'error';
+  status: ConnectionStatus; // connecting | open | reconnecting | closed | error
+  room: Room | null;
   playback: PlaybackState | null;
   participants: Participant[];
-  messages: Message[];
-  you: { participant_id: string; role: 'owner' | 'member' } | null;
+  messages: ChatEntry[]; // Message + pending/failed
+  you: You | null;
   error: WsErrorPayload | null;
+  fatalReason: FatalConnectionReason | null;
+  roomClosedAt: string | null;
+  hasMoreHistory: boolean;
+  loadingHistory: boolean;
+  needsGesture: boolean;
   sendPlaybackCommand(action: 'play' | 'pause' | 'seek', positionSeconds: number): void;
   requestSync(): void;
-  sendChatMessage(text: string): string; // возвращает client_message_id
-  changeVideo(videoUrl: string): void;
+  sendChatMessage(text: string): string | null; // client_message_id или null
+  changeVideo(videoUrl: string): boolean;
+  loadOlderMessages(): Promise<void>;
+  resumePlayback(): void;
+  clearError(): void;
 }
 ```
 

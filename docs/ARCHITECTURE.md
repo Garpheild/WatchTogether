@@ -1,4 +1,4 @@
-# Архитектура Watch Party
+# Архитектура WatchTogether
 
 ## 1. Цели и границы MVP
 
@@ -24,14 +24,14 @@
 
 | ID | Решение | Причина |
 | --- | --- | --- |
-| ADR-01 | **Модульный монолит** в одном backend-процессе | Три разработчика, малый домен, WebSocket-состояние в памяти. Микросервисы дали бы сетевые границы без пользы. |
+| ADR-01 | **Модульный монолит** в одном backend-процессе (Express 5 + `ws`) | Три разработчика, малый домен, WebSocket-состояние в памяти. Микросервисы дали бы сетевые границы без пользы. |
 | ADR-02 | **Backend — Single Source of Truth** для состояния воспроизведения | Только сервер решает, какая позиция и какое состояние являются актуальными; клиенты не спорят между собой. |
 | ADR-03 | **Событийная синхронизация вместо периодического broadcast** | Сервер отправляет состояние только при изменении, по запросу и при входе. Дрейф исправляет клиент по timestamp. Нет трафика «каждую секунду». |
 | ADR-04 | **Доступ по токенам без аккаунтов**; владелец — `participants.role = 'owner'` | Не нужна отдельная сущность пользователя и отдельный токен владельца. |
 | ADR-05 | **REST — жизненный цикл, WebSocket — live-операции** | Создание/вход/история/закрытие — HTTP. Playback, чат, presence, смена видео — WS. Одна мутация = один канал. |
 | ADR-06 | **PostgreSQL — durable-данные, память — presence и лимиты** | Комнаты, участники, сообщения и снапшот playback переживают рестарт; подключения и rate limit — эфемерны. |
 | ADR-07 | **Отдельная таблица `playback_states` (1:1 с `rooms`)** | Модуль `playback` владеет своими данными, `rooms` — жизненным циклом. Нет общих колонок у двух модулей. |
-| ADR-08 | **Один процесс backend (`--workers 1`) в MVP** | Presence, grace-таймеры и rate limit живут в памяти. Путь масштабирования описан, но не реализуется. |
+| ADR-08 | **Один процесс backend в MVP** | Presence, grace-таймеры и rate limit живут в памяти. Путь масштабирования описан, но не реализуется. |
 
 ## 3. Контекст системы
 
@@ -43,11 +43,11 @@ flowchart LR
         RT["Realtime client<br/>socket + sync engine"]
     end
 
-    subgraph Backend["FastAPI, один процесс"]
+    subgraph Backend["Node.js + Express + ws, один процесс"]
         REST["REST API<br/>/api/v1"]
         WSEP["WebSocket endpoint<br/>/api/v1/ws/rooms/{room_code}"]
         DOM["Доменные модули<br/>rooms · participants · chat · playback"]
-        MGR["ConnectionManager<br/>presence и broadcast"]
+        MGR["RealtimeHub<br/>presence и broadcast"]
     end
 
     DB[("PostgreSQL 16")]
@@ -72,21 +72,26 @@ Backend не проксирует видео: плеер каждого учас
 
 | Компонент | Ответственность |
 | --- | --- |
-| `app/api` | Тонкие HTTP-роутеры, зависимости авторизации, преобразование ошибок в единый формат |
-| `app/core` | Конфигурация, подключение к БД, UnitOfWork, часы, безопасность токенов, rate limit, логирование |
-| `app/rooms` | Жизненный цикл комнаты: создание, чтение, закрытие, смена метаданных |
-| `app/participants` | Вход, выход, роли, выпуск и проверка access-токенов |
-| `app/chat` | Валидация и сохранение сообщений, выдача истории |
-| `app/playback` | Состояние воспроизведения, обработка команд, расчёт позиции, `revision` |
-| `app/use_cases` | Межмодульная оркестрация в одной транзакции (например, создание комнаты вместе с владельцем) |
-| `app/websocket` | Приём соединений, ticket-авторизация, маршрутизация событий, ConnectionManager, presence, heartbeat, broadcast |
+| `src/http/app.ts` | Express-приложение: CORS, JSON-лимит, единый error handler, 404 |
+| `src/http/routes.ts` | Тонкие REST-роутеры `/api/v1`, авторизация через сервисы, вызовы `RealtimeHub` для `leave`/`close` |
+| `src/config.ts` | Переменные окружения и константы (лимиты, TTL, таймауты) |
+| `src/db.ts` | Пул `pg`, `withTransaction`, `closePool` |
+| `src/schemas.ts` | Zod-схемы REST-запросов и WS-payload |
+| `src/services/roomService.ts` | Жизненный цикл комнаты и участников: создание, чтение, join, leave, close, DTO, авторизация |
+| `src/services/ticketService.ts` | Выпуск и одноразовое потребление WS-ticket |
+| `src/services/playbackService.ts` | Состояние воспроизведения, команды, смена видео, `revision` |
+| `src/services/messageService.ts` | Валидация и сохранение сообщений, выдача истории |
+| `src/lib/*` | Токены (`tokens.ts`), математика playback (`playback.ts`), rate limit, ошибки (`errors.ts`), YouTube (`youtube.ts`), время |
+| `src/realtime/hub.ts` | `RealtimeHub`: attach, маршрутизация событий, broadcast, rate limit, закрытие |
+| `src/realtime/presence.ts` | Соединения, online/offline, grace-таймеры |
+| `src/realtime/protocol.ts` | `ServerEnvelope`, `WS_CLOSE`, `errorPayload` |
+| `src/server.ts` | HTTP-сервер, WS-upgrade, graceful shutdown |
 
 **События, инициированные REST.** Закрытие комнаты (`DELETE`) и выход (`leave`) меняют БД в
-HTTP-запросе, но обязаны разослать `room.closed` / `participant.left`. Чтобы `api` не зависел от
-`websocket`, в `app/core/events.py` объявлен порт `RoomEventPublisher` с примитивными аргументами
-(`room_code`, `participant_id`, `closed_at`). Реализация — `app/websocket/publisher.py`, связывание —
-в `main.py` через `app.state`. Направление зависимостей: `api` → `core.events` ← `websocket`.
-Порт не содержит доменных DTO, поэтому `core` остаётся независимым.
+HTTP-запросе, но обязаны разослать `room.closed` / `participant.left`. Роут после успешного
+сервиса явно вызывает `hub.leaveParticipant(...)` / `hub.closeRoom(...)` — сервисы не импортируют
+`realtime`, чтобы не появлялось циклических зависимостей. `src/http/routes.ts` — единственное
+место, которое знает и о сервисах, и о `RealtimeHub`.
 
 Frontend разделён на слои: `pages`/`components` (UI), `api` (REST-клиент), `realtime` (протокол,
 сокет, sync engine), `player` (адаптер YouTube). Контракт между `player` и `realtime` —
@@ -96,52 +101,48 @@ Frontend разделён на слои: `pages`/`components` (UI), `api` (REST-
 
 ```mermaid
 flowchart TD
-    API["api<br/>REST-роутеры"]
-    WS["websocket<br/>endpoint · manager · handlers"]
-    UC["use_cases<br/>оркестрация"]
-    ROOMS["rooms"]
-    PART["participants"]
-    CHAT["chat"]
-    PLAY["playback"]
+    ROUTES["http/routes.ts<br/>REST-роутеры"]
+    HUB["realtime/hub.ts<br/>RealtimeHub"]
+    ROOM["services/roomService.ts"]
+    TICKET["services/ticketService.ts"]
+    PLAY["services/playbackService.ts"]
+    MSG["services/messageService.ts"]
+    LIB["lib/*<br/>tokens · playback · rateLimit · youtube · errors"]
+    DB["db.ts<br/>pg pool"]
 
-    API --> UC
-    API --> ROOMS
-    API --> PART
-    API --> CHAT
-    WS --> PLAY
-    WS --> CHAT
-    WS --> ROOMS
-    WS --> PART
-    UC --> ROOMS
-    UC --> PART
-    UC --> PLAY
-    PLAY --> ROOMS
-    CHAT --> ROOMS
-    CHAT --> PART
-    PART --> ROOMS
+    ROUTES --> ROOM
+    ROUTES --> TICKET
+    ROUTES --> HUB
+    HUB --> ROOM
+    HUB --> PLAY
+    HUB --> MSG
+    ROOM --> LIB
+    ROOM --> DB
+    PLAY --> LIB
+    PLAY --> DB
+    MSG --> DB
+    TICKET --> LIB
 ```
 
-Все модули могут зависеть только от `core`; стрелки «вниз» на схеме — единственные разрешённые
-направления между доменными модулями. `core` не импортирует доменные модули.
+`http/routes.ts` — композиционный слой: разбирает запрос, вызывает сервисы и, где нужно, дёргает
+`RealtimeHub`. Сервисы зависят от `db.ts` и `lib/*`, но не от `realtime` и не от Express.
 
 **Правила, которые удерживают модульность**
 
-1. Модуль не импортирует `models.py` или `repository.py` другого модуля. Только публичный
-   `service.py` и DTO из `schemas.py`.
-2. Сервис другого модуля вызывается через интерфейс (функции/класс), а не через SQL напрямую.
-3. Межмодульная транзакция допустима только в `use_cases`, где сервисам передаётся один
-   `UnitOfWork`/`AsyncSession`.
-4. Никаких циклических импортов: если появляется цикл, операция выносится в `use_cases` либо
-   перестраивается владение данными.
-5. `websocket` не содержит бизнес-правил: handler валидирует событие, вызывает сервис, затем
-   просит `ConnectionManager` разослать результат.
-6. `api` не содержит бизнес-логики: только разбор запроса, вызов сервиса/use case, маппинг ошибок.
-7. REST-операции, которым нужен broadcast (`leave`, закрытие комнаты), вызывают порт
-   `RoomEventPublisher` из `core`, а не импортируют `websocket` напрямую. Реализация порта живёт в
-   `websocket`, поэтому зависимость направлена в сторону `core`.
+1. Сервис не импортирует Express (`req`/`res`) и не знает о WebSocket. Он принимает доменные
+   аргументы и возвращает DTO.
+2. SQL живёт только в сервисах (и в `db.ts` для общих операций), всегда с параметрами `$1`, `$2`.
+3. Zod-валидация — на границе: в роутах для REST, в `RealtimeHub` для WS. Сервисы получают уже
+   провалидированные данные.
+4. `RealtimeHub` не содержит SQL: валидирует событие, вызывает сервис, затем рассылает результат.
+5. `http/routes.ts` не содержит бизнес-логики: только разбор запроса, вызов сервиса/`hub`, маппинг
+   ошибок.
+6. Никаких циклических импортов: `routes` → сервисы/`hub`; `hub` → сервисы; сервисы → `db`/`lib`.
+7. Broadcast после commit: сервис сначала фиксирует транзакцию, затем роут или `hub` рассылает
+   событие. При ошибке commit broadcast не выполняется.
 
-Проверка правил — на code review. При желании команда может добавить `import-linter` в CI, но это
-не требуется для MVP.
+Проверка правил — на code review. При желании команда может добавить линтер зависимостей в CI, но
+это не требуется для MVP.
 
 ## 6. Потоки основных операций
 
@@ -153,7 +154,7 @@ sequenceDiagram
     participant U as Пользователь
     participant FE as Frontend
     participant API as REST API
-    participant UC as create_room
+    participant UC as createRoom
     participant DB as PostgreSQL
 
     U->>FE: Имя, ссылка на YouTube, название
@@ -181,7 +182,7 @@ sequenceDiagram
     participant API as REST API
     participant DB as PostgreSQL
     participant WS as WebSocket endpoint
-    participant MGR as ConnectionManager
+    participant MGR as RealtimeHub
 
     FE->>API: POST /api/v1/rooms/{room_code}/join {display_name}
     API->>DB: SELECT room FOR UPDATE
@@ -211,7 +212,7 @@ sequenceDiagram
     participant B as Клиент B
 
     A->>WS: playback.command {action: seek, position_seconds: 120}
-    WS->>P: handle_command(principal, command)
+    WS->>P: applyPlaybackCommand(actor, command)
     P->>DB: SELECT ... FOR UPDATE
     P->>P: проверить video_id, позицию, tolerances
     P->>DB: UPDATE position, is_playing, revision + 1, updated_at = now()
@@ -253,7 +254,7 @@ rate limit или для `play`/`pause` позиция клиента отлич
   обновляется, `is_playing = false`, `position_seconds = 0`, `revision + 1` → broadcast
   `playback.state` с `reason = "video_change"`. Клиенты перезагружают плеер в паузе.
 - **Закрытие:** `DELETE /api/v1/rooms/{room_code}` (только `owner`) → `status = closed`,
-  `closed_at = now()` → через порт `RoomEventPublisher` рассылается `room.closed` → все сокеты
+  `closed_at = now()` → роут вызывает `hub.closeRoom(...)`, рассылается `room.closed` → все сокеты
   закрываются кодом `4409`. Повторный `DELETE` идемпотентен и возвращает `204`; broadcast
   выполняется только при фактическом переходе в `closed`.
 
@@ -273,9 +274,9 @@ current_position(server_time) =
 
 Клиент считает `elapsed = server_time − updated_at`, получает целевую позицию и применяет её.
 Дальше плеер движется сам, а клиент раз в 5 секунд сравнивает фактическую позицию с ожидаемой
-(якорь на монотонном `performance.now()`): расхождение > 1 c — `seek`, > 1.5 c — повторный `seek`,
-серия расхождений — `playback.sync.request` не чаще одного раза в 5 секунд. Периодического
-broadcast с сервера нет.
+(якорь на монотонном `performance.now()`): расхождение > 1.5 c — `seek`, > 3 c два замера подряд
+— `playback.sync.request`, но не чаще одного раза в 5 секунд. Периодического broadcast с сервера
+нет.
 
 Почему так:
 
@@ -291,7 +292,7 @@ broadcast с сервера нет.
 | Данные | Где | Почему |
 | --- | --- | --- |
 | `rooms`, `participants`, `messages`, `playback_states` | PostgreSQL | Переживают рестарт, нужны для входа и истории |
-| Открытые WebSocket-соединения | память (`ConnectionManager`) | Сокеты нельзя сериализовать |
+| Открытые WebSocket-соединения | память (`RealtimeHub`) | Сокеты нельзя сериализовать |
 | Онлайн-статус (`is_online`) | память, вычисляется | Производное от соединений |
 | Grace-таймеры отключения | память | Эфемерны |
 | Rate limit bucket'ы | память | Эфемерны, допускают сброс при рестарте |
@@ -311,7 +312,7 @@ broadcast с сервера нет.
 | Спам командами | Rate limit в памяти: чат, playback, `video.change`, `sync.request` |
 | Комната переполнена | `409 room_full`, проверка под блокировкой строки комнаты |
 
-**Ограничение MVP:** backend запускается одним процессом (`uvicorn --workers 1`). In-memory
+**Ограничение MVP:** backend запускается одним процессом (`node dist/server.js` / `tsx src/server.ts`). In-memory
 presence и rate limit не разделяются между процессами. При необходимости масштабирования
 добавляется Redis (presence + pub/sub + rate limit), а контракты REST/WS не меняются. Это
 осознанно отложено: для 10 участников и одного инстанса Redis не нужен.

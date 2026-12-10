@@ -1,9 +1,9 @@
 
-# AGENTS.md — Watch Party
+# AGENTS.md — WatchTogether
 
 ## 1. Project Overview
 
-Watch Party is a web application for synchronized YouTube
+WatchTogether is a web application for synchronized YouTube
 video watching.
 
 Users can create rooms, invite other people using a link,
@@ -24,32 +24,36 @@ Main features:
 ## 2. Technology Stack
 
 ### Frontend
-- React
+- React 19
 - TypeScript
-- Tailwind CSS
-- React Router
+- Vite 7
+- Tailwind CSS 4
+- React Router 7
 - YouTube IFrame Player API
+- Vitest
 
 ### Backend
-- Python
-- FastAPI
-- SQLAlchemy
-- Alembic
-- PostgreSQL
-- WebSocket
+- Node.js 22
+- TypeScript
+- Express 5
+- Zod (validation)
+- PostgreSQL 16 via `pg`
+- WebSocket via `ws`
+- Vitest
 
 ### Infrastructure
-- Docker
-- Docker Compose
-- Git
-- GitHub
+- Docker / Docker Compose (PostgreSQL only)
+- Yarn 4 (Corepack)
+- Git / GitHub
+- GitHub Actions (frontend CI)
 
 Do not introduce new frameworks or major dependencies
 without discussing them with the team.
 
 ## 3. Architecture
 
-The application uses a modular monolith architecture.
+The application uses a modular monolith architecture:
+one Node.js process serves both HTTP and WebSocket.
 
 Frontend communicates with backend using:
 
@@ -67,9 +71,11 @@ Backend is responsible for:
 PostgreSQL stores:
 - Rooms.
 - Participants.
+- Playback state.
 - Chat messages.
 
-WebSocket connections are managed in memory.
+WebSocket connections, presence and rate limits are kept
+in memory.
 
 The backend is the source of truth for shared room state.
 
@@ -80,21 +86,30 @@ The backend does not transmit video files.
 
 frontend/
   src/
-    components/
-    pages/
-    hooks/
-    services/
-    types/
+    api/          # REST client and DTO types
+    app/          # providers, router, app shell
+    components/   # UI (room, chat, participants, layout, ui)
+    hooks/        # useRoomSession, useAutoScroll, useToast
+    lib/          # env, storage, room, youtube, formatting
+    pages/        # HomePage, RoomPage, NotFoundPage
+    player/       # YouTube IFrame adapter
+    realtime/     # socket, sync engine, protocol
+    styles/
+    test/
 
 backend/
-  app/
-    api/
-    models/
-    schemas/
-    services/
-    database/
-    websocket/
-    realtime/
+  src/
+    http/         # Express app and REST routes
+    services/     # room, ticket, playback, message services
+    realtime/     # WS hub, presence, protocol
+    lib/          # tokens, playback math, rate limit, youtube
+    config.ts     # environment and limits
+    db.ts         # pg pool and transactions
+    schemas.ts    # Zod schemas (REST and WS)
+    server.ts     # HTTP + WebSocket server
+  migrations/     # SQL migrations
+  scripts/        # migrate.mjs
+  tests/          # Vitest
 
 docs/
   ARCHITECTURE.md
@@ -102,6 +117,10 @@ docs/
   API.md
   WEBSOCKET.md
   DEVELOPMENT.md
+  PROJECT_STRUCTURE.md
+  SECURITY.md
+  TESTING.md
+  TEAM_WORKFLOW.md
 
 ## 5. General Development Rules
 
@@ -137,31 +156,30 @@ Responsible for:
 - Chat interface.
 - Participants interface.
 
-Main directory:
-frontend/
+Main directories:
+frontend/src/app/, pages/, components/, hooks/, api/, lib/, styles/, player/
 
 Do not independently modify backend implementation.
 
 ### Agent 2 — Backend Developer
 
 Responsible for:
-- FastAPI application.
+- Express application.
 - REST API.
-- PostgreSQL.
-- SQLAlchemy models.
-- Alembic migrations.
+- PostgreSQL and SQL migrations.
+- Zod validation.
 - Room management.
 - Guest token management.
 - Database services.
 - Chat message persistence.
-- Input validation.
+- Playback business logic.
 
 Main directories:
-backend/app/api/
-backend/app/models/
-backend/app/schemas/
-backend/app/services/
-backend/app/database/
+backend/src/http/
+backend/src/services/
+backend/src/lib/
+backend/src/config.ts, db.ts, schemas.ts
+backend/migrations/
 
 Coordinate all database and API changes with Agent 3
 when they affect WebSocket functionality.
@@ -169,8 +187,7 @@ when they affect WebSocket functionality.
 ### Agent 3 — Real-time Developer
 
 Responsible for:
-- WebSocket connections.
-- WebSocket Manager.
+- WebSocket connections and hub.
 - Playback synchronization.
 - Real-time chat delivery.
 - Participant connection status.
@@ -179,8 +196,8 @@ Responsible for:
 - Docker Compose and integration testing.
 
 Main directories:
-backend/app/websocket/
-backend/app/realtime/
+backend/src/realtime/
+frontend/src/realtime/
 
 Coordinate database access with Agent 2.
 Coordinate WebSocket events with Agent 1.
@@ -217,13 +234,14 @@ single source of truth.
 Main tables:
 - rooms
 - participants
+- playback_states
 - messages
 
 Rules:
 - Use UUID primary keys.
 - Use foreign keys.
-- Use SQLAlchemy for database access.
-- Use Alembic for schema migrations.
+- Use parameterized `pg` queries; never build SQL by string concatenation.
+- Use SQL migration files in backend/migrations/.
 - Do not modify database schema manually.
 - Never delete or reset existing data without approval.
 - Coordinate schema changes with the backend team.
@@ -235,8 +253,9 @@ The backend is the source of truth.
 Shared playback state includes:
 - youtube_video_id
 - is_playing
-- current_time
+- position_seconds
 - updated_at
+- revision
 
 Playback actions:
 - play
@@ -275,12 +294,14 @@ and correct meaningful playback differences.
 Before completing a task:
 
 Frontend:
-- Run TypeScript checks.
-- Run available lint commands.
+- Run `yarn typecheck`.
+- Run `yarn lint`.
+- Run `yarn test`.
 - Test affected components.
 
 Backend:
-- Run relevant pytest tests.
+- Run `yarn typecheck`.
+- Run `yarn test` (Vitest).
 - Check API behavior.
 - Check database operations.
 - Check authorization.

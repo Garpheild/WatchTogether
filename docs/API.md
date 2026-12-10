@@ -14,7 +14,7 @@
 | Длительности | секунды, число с плавающей точкой: `42.5` |
 | Идентификаторы | `participant_id`, `room_code` — строки; `message_id` — целое число |
 | `null` | Всегда присутствует в ответе, если поле необязательное |
-| Неизвестные поля в запросе | Ошибка `422 validation_error` (`extra = forbid`) |
+| Неизвестные поля в запросе | Ошибка `422 validation_error` (Zod `.strict()`) |
 | Аутентификация | `Authorization: Bearer wt_...` для всех endpoint'ов, кроме `POST /rooms`, `POST /rooms/{room_code}/join`, `GET /health` |
 | CORS | Только origins из `CORS_ORIGINS` (dev: `http://localhost:5173`) |
 | Ограничение тела | 16 КБ на JSON-запрос |
@@ -157,7 +157,7 @@ current = is_playing ? position_seconds + (now_server − updated_at) : position
 
 ## 4. Endpoint'ы
 
-### 4.1 `GET /health`
+### 4.1 `GET /api/v1/health`
 
 Публичный healthcheck. Авторизация не нужна.
 
@@ -468,6 +468,7 @@ Frontend дополнительно валидирует ссылку для м�
 
 ## 8. OpenAPI
 
-FastAPI публикует схему автоматически. В dev доступны `/docs` и `/openapi.json`; в production
-Swagger UI отключается (`docs_url=None`), схема доступна только из CI/артефактов. Изменение
-endpoint'а без обновления этого документа и схемы не допускается.
+Автогенерация OpenAPI не настроена: Express-роуты описаны Zod-схемами в `backend/src/schemas.ts`,
+а этот документ — единственный человекочитаемый контракт. Изменение endpoint'а без обновления
+`docs/API.md` и Zod-схемы не допускается. При необходимости OpenAPI можно генерировать позже из
+Zod-схем (`zod-to-openapi`), не меняя сами контракты.

@@ -9,12 +9,12 @@
 | Роль | Основные задачи | Директории |
 | --- | --- | --- |
 | **№1 Frontend** | Страницы и компоненты, YouTube Player, REST-клиент, подключение WS на уровне UI, чат, участники, отображение состояния | `frontend/src/{app,pages,components,hooks,api,lib,styles,player}`, `frontend/index.html`, `package.json`, `vite.config.ts`, `tsconfig*.json`, `eslint.config.js` |
-| **№2 Backend** | FastAPI, REST, PostgreSQL, SQLAlchemy, Alembic, модели и схемы, комнаты, вход, сообщения, инфраструктура | `backend/app/{api,core,rooms,participants,chat,use_cases}`, `backend/alembic/**`, `backend/pyproject.toml`, `backend/tests/{unit,integration}`, `infra/**`, `docker-compose.yml`, `.github/**` |
-| **№3 Realtime** | ConnectionManager, WS-события, playback-сервис, синхронизация, чат-доставка, presence, reconnect, тесты realtime | `backend/app/websocket/**`, `backend/app/playback/**`, `backend/tests/realtime/**`, `backend/tests/unit/test_playback_math.py`, `frontend/src/realtime/**` |
+| **№2 Backend** | Express 5, REST, PostgreSQL (`pg`), SQL-миграции, Zod-схемы, комнаты, вход, сообщения, инфраструктура | `backend/src/{http,services,lib,config.ts,db.ts,schemas.ts,server.ts}`, `backend/migrations/**`, `backend/scripts/migrate.mjs`, `backend/tests/{integration,playback,rateLimit,schema,tokens,youtube}.test.ts`, `docker-compose.yml`, `.github/**` |
+| **№3 Realtime** | RealtimeHub, WS-события, playback-сервис, синхронизация, чат-доставка, presence, reconnect, тесты realtime | `backend/src/realtime/**`, `backend/tests/playback.test.ts` (совместно с №2), `frontend/src/realtime/**`, `frontend/src/realtime/__tests__/**` |
 
 Пересечения по зонам:
 
-- `backend/tests/conftest.py` — общий, владелец №2, изменения согласуются с №3;
+- `backend/vitest.config.ts` и общие тестовые утилиты — владелец №2, изменения согласуются с №3;
 - `frontend/src/player/types.ts` (`PlayerAdapter`) — владелец №1; №3 потребляет интерфейс и
   согласует изменения;
 - `frontend/src/api/types.ts` — владелец №1; изменения REST-контракта согласуются с №2;
@@ -51,8 +51,8 @@
 - Не форматировать чужие файлы и не переименовывать общие символы «заодно».
 - Конфликт в общем файле решает автор PR вместе с владельцем файла; при споре — обсуждение в PR,
   затем решение фиксируется в CHANGELOG_DEV.
-- Миграции: только один открытый PR с миграцией одновременно. Если два PR создали ревизии —
-  второй автор делает `alembic merge -m "merge heads"` после согласования с №2.
+- Миграции: только один открытый PR с миграцией одновременно. Если два PR добавили SQL-файлы —
+  их порядок (`NNN_...`) согласуется с №2, чтобы `schema_migrations` применила их последовательно.
 - Генерённые файлы (lock-файлы) конфликтуют редко; при конфликте пересобирать, а не мержить вручную.
 
 ## 4. Pull Requests
@@ -80,7 +80,7 @@
 
 ## Проверки
 - [ ] lint
-- [ ] typecheck / mypy
+- [ ] typecheck
 - [ ] тесты (какие)
 - [ ] ручной сценарий (какой)
 
@@ -126,10 +126,11 @@
 - изменение enum (`action`, `role`, `status`, `reason`) — breaking change;
 - изменение имени поля в БД, но не в API, контрактом не считается, если DTO не меняется.
 
-**Согласование API:** №2 пишет `docs/API.md` и Pydantic-схемы; №1 подтверждает, что клиент
-сможет это потребить; №3 проверяет, что playback-поля совпадают с WS.
-**Согласование WS:** №3 пишет `docs/WEBSOCKET.md`, типы `protocol.ts` и серверные схемы; №1
-подтверждает удобство клиента; №2 проверяет, что сервисы и БД поддерживают событие.
+**Согласование API:** №2 пишет `docs/API.md` и Zod-схемы (`backend/src/schemas.ts`); №1
+подтверждает, что клиент сможет это потребить; №3 проверяет, что playback-поля совпадают с WS.
+**Согласование WS:** №3 пишет `docs/WEBSOCKET.md`, типы `frontend/src/realtime/protocol.ts` и
+серверные Zod-схемы; №1 подтверждает удобство клиента; №2 проверяет, что сервисы и БД
+поддерживают событие.
 **Согласование БД:** №2 пишет `docs/DATABASE.md` и миграцию; №3 проверяет `playback_states` и
 поля presence; №1 проверяет, что DTO не ломают UI.
 
@@ -163,7 +164,7 @@ docs (контракты)
 Каждый разработчик использует отдельного агента OpenCode. Чтобы агенты не мешали друг другу:
 
 1. **AGENTS.md как граница.** Корневой `AGENTS.md` задаёт общие правила; `backend/AGENTS.md`,
-   `frontend/AGENTS.md`, `backend/app/websocket/AGENTS.md` — правила зоны. Агент обязан прочитать
+   `frontend/AGENTS.md` — правила зоны. Агент обязан прочитать
    свой AGENTS.md и ссылки на docs до изменений.
 2. **Одна задача — одна ветка — один агент.** Не запускать двух агентов на одну ветку.
 3. **Промпт содержит:** цель, acceptance criteria, список файлов/директорий, которые можно менять,
@@ -183,10 +184,10 @@ docs (контракты)
 Пример постановки для агента:
 
 ```text
-Зона: backend (только app/chat и app/api/routes/messages.py).
+Зона: backend (только src/services/messageService.ts и src/http/routes.ts).
 Задача: GET /rooms/{room_code}/messages по docs/API.md §4.5.
 Не менять: схемы БД, WS, frontend.
-Проверки: pytest tests/integration/test_messages_api.py, ruff, mypy.
+Проверки: yarn typecheck, yarn test.
 Если контракт неполон — остановиться и перечислить вопросы, не придумывать поля.
 ```
 
@@ -210,7 +211,7 @@ docs (контракты)
 
 - код в своей зоне, без несогласованных правок чужих файлов;
 - тесты добавлены/обновлены и зелёные;
-- lint/typecheck/mypy проходят;
+- lint/typecheck проходят;
 - docs обновлены, если менялось поведение/контракт;
 - CHANGELOG_DEV обновлён для архитектурных/контрактных изменений;
 - нет `TODO` вместо решения и отладочных логов с токенами;
@@ -219,10 +220,10 @@ docs (контракты)
 
 ## 10. Известные задачи процесса
 
-- Текущий `.github/workflows/ci.yml` рассчитан на корневой `package.json` и `yarn lint/typecheck/build`;
-  после появления `frontend/package.json` и backend-зависимостей workflow переписывается на два
-  job'а (`frontend`, `backend`). Это первый инфраструктурный PR №2.
-- В корневом `README.md` описана старая структура (`infra/`, `models.py`, `schemas.py` в корне
-  backend). README приводится в соответствие с `docs/` отдельным docs-PR.
+- Текущий `.github/workflows/ci.yml` проверяет только `frontend/` (install → lint → typecheck →
+  test → build). Job для backend пока не настроен: backend-тесты запускаются локально. Добавление
+  backend-job — задача инфраструктуры (№2).
+- Структура и команды в корневом `README.md` и `docs/` синхронизированы с кодом; при изменении
+  дерева директорий или скриптов обновлять `docs/PROJECT_STRUCTURE.md` и `docs/DEVELOPMENT.md`.
 - `CODEOWNERS` пока не создан; при включении branch protection рекомендуется добавить
   `.github/CODEOWNERS` с зонами из раздела 1.
